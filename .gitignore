@@ -1,0 +1,24 @@
+# Secrets — never commit
+.env
+*.pem
+
+# Node
+node_modules/
+
+# Answer drafts hold customer emails — local only
+answer-drafts/*
+!answer-drafts/README.md
+
+# More secrets
+.env.*
+!.env.example
+
+# Local tool settings
+.claude/settings.local.json
+.idea/
+
+# Local implementation plans — not committed
+plans/
+
+# Design notes — kept local, not committed
+support-assistant-architecture.md

@@ -1,0 +1,18 @@
+{
+  "name": "support-tools",
+  "private": true,
+  "type": "module",
+  "description": "Read-only MCP tools for the support assistant: search and read the FRM Src LLM wiki.",
+  "engines": {
+    "node": ">=22.9"
+  },
+  "scripts": {
+    "test": "node --test",
+    "check-common-issues": "node scripts/check-common-issues.mjs ../../common-issues"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@octokit/auth-app": "^8.3.1",
+    "zod": "^4.6.7"
+  }
+}

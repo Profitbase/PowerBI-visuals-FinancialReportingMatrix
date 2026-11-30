@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "support-tools": {
+      "command": "node",
+      "args": ["--env-file-if-exists=.env", "tools/support-tools/src/server.mjs"]
+    }
+  }
+}

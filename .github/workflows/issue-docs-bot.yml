@@ -1,0 +1,124 @@
+# Drafts a reply to a public issue into a private drafts repo (DRAFTS_REPO below; temporary: a personal
+# repo, written with the fine-grained token in the DRAFTS_TOKEN secret — Issues: write on that repo only).
+# Trigger: a maintainer adds the label `docs-bot` (or runs it by hand with an issue number).
+# Posts nothing on the public issue.
+# Claude runs with --permission-mode dontAsk: only the listed tools, and it can write only $RUNNER_TEMP/draft.md.
+name: issue-docs-bot
+
+on:
+  issues:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        description: Issue number to draft a reply for
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: ${{ (github.event_name == 'workflow_dispatch' || github.event.label.name == 'docs-bot') && format('issue-docs-bot-{0}', github.event.issue.number || inputs.issue_number) || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  draft:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'docs-bot'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: read
+    env:
+      ISSUE_NUMBER: ${{ github.event.issue.number || inputs.issue_number }}
+      DRAFTS_REPO: Dmytro-Kurhan/frm-issues-assistant-drafts-storage
+    steps:
+      - name: Check the issue number
+        run: '[[ "$ISSUE_NUMBER" =~ ^[0-9]+$ ]]'
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+
+      - name: Install support-tools
+        run: npm ci --ignore-scripts --prefix tools/support-tools
+
+      - name: Fetch the issue thread
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER" > "$RUNNER_TEMP/issue.json"
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/comments" > "$RUNNER_TEMP/comments.json"
+          node tools/support-tools/scripts/issue-to-markdown.mjs "$RUNNER_TEMP/issue.json" "$RUNNER_TEMP/comments.json" > "$RUNNER_TEMP/issue.md"
+          echo "comments: $(jq 'flatten | length' "$RUNNER_TEMP/comments.json")"
+
+      - name: Token for the Src wiki (read-only)
+        id: docs
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          app-id: ${{ secrets.DOCS_APP_ID }}
+          private-key: ${{ secrets.DOCS_APP_PRIVATE_KEY }}
+          owner: Profitbase
+          repositories: PowerBI-visuals-FinancialReportingMatrix-Src
+          permission-contents: read
+
+      - name: Draft the reply with Claude
+        uses: anthropics/claude-code-action@cc98b3ae241b0fcfb6a42a2690751afffecb4452 # v1.0.278
+        env:
+          DOCS_TOKEN: ${{ steps.docs.outputs.token }}
+          ACTIONS_STEP_DEBUG: "false"
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          classify_inline_comments: "false"
+          prompt: |
+            Use the answer-support-email skill, channel "github".
+            Issue number: ${{ env.ISSUE_NUMBER }}.
+            The issue thread is in the file ${{ runner.temp }}/issue.md.
+            Write the draft to ${{ runner.temp }}/draft.md and nowhere else.
+          claude_args: >-
+            --permission-mode dontAsk
+            --strict-mcp-config --mcp-config .github/bot/mcp.json
+            --allowedTools "mcp__support-tools__search_docs,mcp__support-tools__read_doc,Read,Grep,Glob,Skill,Edit(/${{ runner.temp }}/draft.md)"
+            --disallowedTools "Bash,NotebookEdit,WebFetch,WebSearch,Read(//proc/**)"
+
+      - name: Check that Claude changed no repository files
+        run: |
+          changes="$(git status --porcelain)"
+          if [ -n "$changes" ]; then echo "Claude changed repository files"; exit 1; fi
+
+      - name: Add the personal-data check to the draft
+        run: |
+          test -s "$RUNNER_TEMP/draft.md"
+          node tools/support-tools/scripts/check-draft-reply.mjs "$RUNNER_TEMP/draft.md" > "$RUNNER_TEMP/check.md"
+          cat "$RUNNER_TEMP/check.md" >> "$RUNNER_TEMP/draft.md"
+          echo "personal-data findings: $(grep -c '^- ' "$RUNNER_TEMP/check.md" || true)"
+
+      - name: Save the draft in the private repo
+        env:
+          GH_TOKEN: ${{ secrets.DRAFTS_TOKEN }}
+        run: |
+          title="$(jq -r .title "$RUNNER_TEMP/issue.json")"
+          url="$(jq -r .html_url "$RUNNER_TEMP/issue.json")"
+          printf '\n---\nSource issue: %s\n' "$url" >> "$RUNNER_TEMP/draft.md"
+          gh issue create --repo "$DRAFTS_REPO" \
+            --title "FRM#$ISSUE_NUMBER — $title — draft" \
+            --body-file "$RUNNER_TEMP/draft.md" > /dev/null
+          echo "draft saved"
+
+  unlabel:
+    needs: draft
+    if: always() && github.event_name == 'issues' && github.event.label.name == 'docs-bot'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Remove the trigger label
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: gh issue edit "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --remove-label docs-bot

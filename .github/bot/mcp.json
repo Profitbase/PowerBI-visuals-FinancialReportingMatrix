@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "support-tools": {
+      "command": "node",
+      "args": ["tools/support-tools/src/server.mjs"],
+      "env": { "DOCS_TOKEN": "${DOCS_TOKEN}" }
+    }
+  }
+}
