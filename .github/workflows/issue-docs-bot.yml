@@ -1,5 +1,5 @@
 # Drafts a reply to a public issue into a private drafts repo (DRAFTS_REPO below; temporary: a personal
-# repo, written with the fine-grained token in the DRAFTS_TOKEN secret — Issues: write on that repo only).
+# repo, written by a GitHub App — DRAFTS_APP_ID / DRAFTS_APP_PRIVATE_KEY, Issues: write on that repo only).
 # Trigger: a maintainer adds the label `docs-bot` (or runs it by hand with an issue number).
 # Posts nothing on the public issue.
 # Claude runs with --permission-mode dontAsk: only the listed tools, and it can write only $RUNNER_TEMP/draft.md.
@@ -97,15 +97,28 @@ jobs:
           cat "$RUNNER_TEMP/check.md" >> "$RUNNER_TEMP/draft.md"
           echo "personal-data findings: $(grep -c '^- ' "$RUNNER_TEMP/check.md" || true)"
 
+      - name: Token for the drafts repo
+        id: drafts
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          app-id: ${{ secrets.DRAFTS_APP_ID }}
+          private-key: ${{ secrets.DRAFTS_APP_PRIVATE_KEY }}
+          owner: Dmytro-Kurhan
+          repositories: frm-issues-assistant-drafts-storage
+          permission-issues: write
+
       - name: Save the draft in the private repo
         env:
-          GH_TOKEN: ${{ secrets.DRAFTS_TOKEN }}
+          GH_TOKEN: ${{ steps.drafts.outputs.token }}
+          # The app is shown as the author, so name who started the run here.
+          REQUESTED_BY: ${{ github.triggering_actor }}
         run: |
           title="$(jq -r .title "$RUNNER_TEMP/issue.json")"
           url="$(jq -r .html_url "$RUNNER_TEMP/issue.json")"
-          printf '\n---\nSource issue: %s\n' "$url" >> "$RUNNER_TEMP/draft.md"
+          printf '\n---\nSource issue: %s\nRequested by: [%s](https://github.com/%s)\n' \
+            "$url" "$REQUESTED_BY" "$REQUESTED_BY" >> "$RUNNER_TEMP/draft.md"
           gh issue create --repo "$DRAFTS_REPO" \
-            --title "FRM#$ISSUE_NUMBER — $title — draft" \
+            --title "FRM#$ISSUE_NUMBER — $title — draft (requested by $REQUESTED_BY)" \
             --body-file "$RUNNER_TEMP/draft.md" > /dev/null
           echo "draft saved"
 
